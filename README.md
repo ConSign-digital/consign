@@ -127,3 +127,7 @@ curl -fsSL "https://github.com/consign-digital/consign/releases/download/$VERSIO
 Das Archiv überschreibt nur Programmdateien (Compose, Caddy, Skripte, Vorlagen); `.env` und `secrets/*.env` bleiben
 unverändert. `update.sh` sichert vorher die Datenbank, startet zuerst die API und rollt auf die bisherige Version
 zurück, wenn sie nicht hochkommt. Lesen Sie vor jedem Update die Release-Notes.
+
+**Tablets** aktualisieren sich danach selbst: Die App fragt Ihren Server nach seiner Version und bietet genau diese
+Version an („Update verfügbar – Jetzt aktualisieren“). Eine neuere App als Ihr Server bekommen die Tablets nie; solange
+Sie den Server nicht aktualisieren, bleiben sie auf ihrem Stand.
