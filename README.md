@@ -17,74 +17,81 @@ Die Images sind öffentlich, eine Anmeldung bei ghcr.io ist nicht nötig. Betrie
 
 ## 1. Voraussetzungen
 
-- Linux-Server (Ubuntu 24.04 oder Debian 12), 2 CPU, 4 GB RAM, 20 GB Platte; root-Zugang.
+- Linux-Server (Ubuntu 24.04+ oder Debian 12+), 2 CPU, 4 GB RAM, 20 GB Platte; root-Zugang. Ein eigener Server ist
+  am einfachsten; läuft dort schon ein Webserver (Caddy, nginx …), geht es auch – siehe Abschnitt 2.1.
 - Zwei DNS-Namen, die auf den Server zeigen (A/AAAA), z. B. `api.ihre-firma.de` (API) und `consign.ihre-firma.de`
   (Portal). Den API-Namen bekommen die Tablets per QR-Code; er sollte sich später nicht mehr ändern.
-- Ports 80 und 443 aus dem Internet erreichbar (Let's Encrypt holt die Zertifikate automatisch).
+- Ports 80 und 443 aus dem Internet erreichbar (Let's Encrypt holt die Zertifikate automatisch; bei einem vorhandenen
+  Webserver kümmert der sich darum).
 - Eine ConSign-Lizenz aus dem LizenzShop **https://shop.consign.digital** (zum Ausprobieren gibt es dort eine
-  Demo-Lizenz: 30 Tage, 3 Geräte). Ohne Lizenz läuft ConSign im Testmodus mit höchstens 2 Tablets.
+  Demo-Lizenz: 30 Tage, 3 Geräte). **Ohne Lizenz ist ConSign nicht nutzbar.**
 
-## 2. Setup-Dateien holen
+## 2. Installieren
 
 ```bash
-VERSION=v4.1.0          # neueste Version: https://github.com/consign-digital/consign/releases
+VERSION=v4.1.1          # neueste Version: https://github.com/consign-digital/consign/releases
 mkdir -p /opt/consign && cd /opt/consign
 curl -fsSL "https://github.com/consign-digital/consign/releases/download/$VERSION/consign-setup-$VERSION.tar.gz" | tar -xz
-sudo ./scripts/server-setup.sh          # Docker, Datenordner /srv/consign, Firewall
+sudo ./scripts/server-setup.sh --check  # nur prüfen, ändert nichts
+sudo ./scripts/server-setup.sh          # prüfen, nachfragen, einrichten, starten
 ```
 
-## 3. Einrichten
+Der Installer prüft zuerst Betriebssystem, Ausstattung, Docker, die Ports 80/443, Firewall, DNS und ob ConSign schon
+installiert ist, zeigt das Ergebnis und fragt nur nach, wo nötig. Dann:
 
-```bash
-cd /opt/consign
-cp .env.example .env && nano .env                    # API_DOMAIN, PORTAL_DOMAIN, ACME_EMAIL
-cp secrets/api.env.example secrets/api.env
-cp secrets/portal.env.example secrets/portal.env
-chmod 600 secrets/*.env
-```
+1. installiert er Docker (falls nötig),
+2. legt die Datenordner unter `/srv/consign` und `.env` mit Ihren Domains an,
+3. erzeugt alle Schlüssel in `secrets/api.env` und `secrets/portal.env` (vorhandene Werte bleiben unangetastet),
+4. fragt den ersten Administrator ab (Benutzername, E-Mail, Firma, Passwort – verdeckt),
+5. richtet bei einem vorhandenen Webserver die Weiterleitung ein (Abschnitt 2.1),
+6. startet ConSign, prüft `/health` und entfernt die Zugangsdaten des ersten Admins wieder aus `secrets/api.env`.
 
-Schlüssel erzeugen und eintragen:
+Am Ende zeigt er die Adresse des Portals; melden Sie sich dort mit dem Admin an und machen Sie mit Abschnitt 3 weiter.
 
-```bash
-sed -i "s|^JwtSettings__SecretKey=.*|JwtSettings__SecretKey=$(openssl rand -base64 48 | tr -d '\n')|" secrets/api.env
-sed -i "s|^Orders__EncryptionKey=.*|Orders__EncryptionKey=$(openssl rand -base64 32 | tr -d '\n')|" secrets/api.env
-sed -i "s|^WebApiConfiguration__token=.*|WebApiConfiguration__token=$(./scripts/new-service-token.sh 365)|" secrets/portal.env
-# Portal: Schlüssel GENAU 32 Zeichen, IV GENAU 16 Zeichen
-sed -i "s|^EncryptionSettings__Key=.*|EncryptionSettings__Key=$(openssl rand -hex 16)|" secrets/portal.env
-sed -i "s|^EncryptionSettings__IV=.*|EncryptionSettings__IV=$(openssl rand -hex 8)|" secrets/portal.env
-```
+- **Firewall:** Ist `ufw` aktiv, ergänzt der Installer nur 80/443. Ist sie aus, fragt er, ob er sie einschalten soll
+  (Standard: nein); dann gibt er alle Ports frei, auf denen gerade Dienste lauschen (z. B. auch einen Mailserver).
+- An einer **bestehenden** ConSign-Installation ändert er nichts (Updates: Abschnitt 6).
+- **Ohne Rückfragen** (z. B. per Ansible):
+  `API_DOMAIN=… PORTAL_DOMAIN=… ACME_EMAIL=… CONSIGN_ADMIN_EMAIL=… CONSIGN_ADMIN_COMPANY=… CONSIGN_ADMIN_PASSWORD=… ./scripts/server-setup.sh --yes`
+  (`CONSIGN_START=n` richtet nur ein, ohne zu starten).
 
-Das Portal-Token gilt 365 Tage: Ablaufdatum in den Kalender und rechtzeitig mit `./scripts/new-service-token.sh`
-erneuern.
+**Sichern Sie danach `.env` und `secrets/` verschlüsselt außerhalb des Servers.** Geht `JwtSettings__SecretKey`
+verloren, müssen alle Tablets neu eingerichtet werden. Das Portal-Token gilt 365 Tage: Ablaufdatum in den Kalender und
+rechtzeitig mit `./scripts/new-service-token.sh` erneuern (Ausgabe als `WebApiConfiguration__token` in
+`secrets/portal.env`, dann `docker compose up -d portal`). Optional in `secrets/portal.env`: `SystemMailerSettings__*`
+für Mails des Portals (Passwort vergessen).
 
-Von Hand in `secrets/api.env` (Zeilen ohne `#`), nur für den ersten Start:
+### 2.1 Server mit vorhandenem Webserver
 
-```bash
-Database__Bootstrap__AdminUsername=admin
-Database__Bootstrap__AdminEmail=<Ihre Adresse>
-Database__Bootstrap__CompanyName=<Ihre Firma>
-Database__Bootstrap__AdminPassword=<mindestens 12 Zeichen>
-```
+Sind die Ports 80/443 schon belegt, startet ConSign **keinen** eigenen Caddy; API und Portal lauschen nur lokal
+(`127.0.0.1`, ab Port 8086, in `docker-compose.override.yml`), und Ihr Webserver leitet die beiden Domains weiter.
 
-Optional in `secrets/portal.env`: `SystemMailerSettings__*` für Mails des Portals (Passwort vergessen).
+| Webserver | Was der Installer tut |
+|---|---|
+| **Caddy** (`/etc/caddy/Caddyfile`) | hängt zwei Site-Blöcke an, sichert die Datei vorher (`Caddyfile.bak-consign-…`), prüft mit `caddy validate` und lädt neu. Bei einem Fehler stellt er die Sicherung zurück. Zertifikate holt Caddy selbst. |
+| **nginx** | legt `/etc/nginx/sites-available/consign` an (mit WebSockets fürs Portal), prüft mit `nginx -t` und lädt neu; bei einem Fehler entfernt er die Datei wieder. Ist `certbot` installiert, holt er auf Wunsch die Zertifikate (`certbot --nginx`). |
+| andere (Apache, Traefik …) | zeigt Ports und eine Vorlage; die Weiterleitung tragen Sie selbst ein (TLS, WebSockets fürs Portal, `/health/details` nicht öffentlich). |
 
-**Sichern Sie `.env` und `secrets/` verschlüsselt außerhalb des Servers.** Geht `JwtSettings__SecretKey` verloren,
-müssen alle Tablets neu eingerichtet werden.
+Gibt es schon einen Block für eine der Domains, ändert er nichts und weist darauf hin. `update.sh` berücksichtigt die
+Override-Datei automatisch.
 
-## 4. Starten
+### 2.2 Von Hand (ohne Installer)
 
-```bash
-./scripts/update.sh $VERSION
-sed -i '/^Database__Bootstrap__/d' secrets/api.env && docker compose up -d api
-curl -fsS https://<API_DOMAIN>/health          # erwartet: Healthy
-```
+`.env` aus `.env.example` und `secrets/*.env` aus den Vorlagen anlegen (`chmod 600`), Schlüssel eintragen
+(`openssl rand -base64 48` für `JwtSettings__SecretKey`, `openssl rand -base64 32` für `Orders__EncryptionKey`,
+`openssl rand -hex 16` / `-hex 8` für `EncryptionSettings__Key` / `__IV`, `./scripts/new-service-token.sh 365` für
+`WebApiConfiguration__token`), den ersten Admin als `Database__Bootstrap__AdminUsername`, `…AdminEmail`,
+`…CompanyName`, `…AdminPassword` in `secrets/api.env`, dann `./scripts/update.sh $VERSION` und die
+`Database__Bootstrap__`-Zeilen wieder entfernen (`docker compose up -d api`).
 
-Dann im Browser `https://<PORTAL_DOMAIN>` öffnen und mit dem Admin aus Abschnitt 3 anmelden.
+## 3. Lizenz aktivieren
 
-## 5. Lizenz aktivieren
+Ohne Lizenz ist ConSign nicht nutzbar: Es lassen sich keine Tablets einrichten und keine Aufträge anlegen.
 
-1. Portal → **Lizenz**: die **Installations-ID** ablesen (`CS-XXXX-XXXX-XXXX-XXXX`).
-2. Im LizenzShop unter **Meine Lizenzen** bei Ihrer Lizenz Installations-ID und API-Domain eintragen.
+1. Portal → **Lizenz** → **Lizenz im LizenzShop aktivieren**. Der Link öffnet den Shop mit Ihrer Installations-ID
+   (`CS-XXXX-XXXX-XXXX-XXXX`, auch per **Kopieren** neben der ID) und der API-Domain.
+2. Im LizenzShop anmelden oder registrieren, dann eine Lizenz bestellen oder die kostenlose Demo-Lizenz anfordern
+   (30 Tage, 3 Geräte) bzw. bei einer vorhandenen Lizenz **Installation eintragen**.
 3. Portal → **Lizenz** → **Jetzt abrufen**. Danach holt die API die Lizenz täglich selbst; die Datei gilt jeweils
    45 Tage, die Laufzeit steht darin.
 
@@ -92,7 +99,7 @@ Eine Kopie der Installation (gleiche Datenbank auf einem zweiten Server) sperrt 
 Kopien setzen deshalb `LICENSE_CHECKIN_URL=off` in `.env`. Nach einer Rücksicherung oder einem Umzug: siehe
 [BETRIEB.md](BETRIEB.md), Abschnitt 3.
 
-## 6. Firmen, Texte und Tablets
+## 4. Firmen, Texte und Tablets
 
 1. **Firmen und Benutzer** anlegen. Jede Firma braucht **veröffentlichte Texte** (Datenschutz/Einwilligung), sonst
    lehnt die API Aufträge ab.
@@ -101,14 +108,14 @@ Kopien setzen deshalb `LICENSE_CHECKIN_URL=off` in `.env`. Nach einer Rücksiche
 3. **Tablet einrichten:** Portal → **Geräte** → **Tablet einrichten** → QR-Code mit der App scannen. Jedes eingerichtete
    Tablet zählt gegen die Lizenz.
 
-## 7. Ihre Software anbinden
+## 5. Ihre Software anbinden
 
 Portal → **API-Keys** (Rolle PortalAdmin) → Key mit den nötigen Berechtigungen anlegen (wird nur einmal angezeigt).
 Ihre Software legt dann über `https://<API_DOMAIN>/v1` Aufträge an, fragt den Status ab, holt das unterschriebene PDF
 und kann Aufträge abbrechen. Die Beschreibung der Schnittstelle (OpenAPI) liefert die API ohne Anmeldung unter
 `https://<API_DOMAIN>/openapi/v1.json`; Rückmeldungen gibt es per Abfrage oder Webhook (im Portal am API-Key).
 
-## 8. Update
+## 6. Update
 
 ```bash
 cd /opt/consign
