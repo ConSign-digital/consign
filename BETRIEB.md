@@ -123,7 +123,7 @@ Eine Rücksicherung setzt die Datenbank auf den Stand der Sicherung zurück. **A
   „Tablet einrichten“).
 - Aufträge, Nachweis-Datensätze, API-Keys, Benutzer und Textänderungen nach dem Zeitpunkt der Sicherung fehlen.
   Unterschriebene PDFs, die Ihre Software schon abgeholt hat, liegen bei Ihnen und sind nicht betroffen; ihre
-  Prüfung im Portal (`/pruefung`) meldet sie aber als unbekannt.
+  Prüfung im Portal (`/pruefung`, öffentlich `/pruefen`) meldet sie aber als unbekannt.
 - **Lizenz:** Der tägliche Lizenzabruf beim LizenzShop erkennt eine zurückgesetzte Datenbank als Kopie und wird
   gesperrt. Melden Sie jede Rücksicherung **vorher oder sofort danach** dem Lizenzgeber, damit er den Abruf freigibt.
   Bis dahin gilt die Lizenzdatei aus der Sicherung bis zu ihrem Ablauf (Dateien aus dem Abruf gelten 45 Tage).

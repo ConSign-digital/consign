@@ -18,7 +18,7 @@ Die Images sind öffentlich, eine Anmeldung bei ghcr.io ist nicht nötig. Betrie
 ## 1. Voraussetzungen
 
 - Linux-Server (Ubuntu 24.04+ oder Debian 12+), 2 CPU, 4 GB RAM, 20 GB Platte; root-Zugang. Ein eigener Server ist
-  am einfachsten; läuft dort schon ein Webserver (Caddy, nginx …), geht es auch – siehe Abschnitt 2.1.
+  am einfachsten; läuft dort schon ein Webserver (Caddy, nginx …), geht es auch – siehe Abschnitt 2.2.
 - Zwei DNS-Namen, die auf den Server zeigen (A/AAAA), z. B. `api.ihre-firma.de` (API) und `consign.ihre-firma.de`
   (Portal). Den API-Namen bekommen die Tablets per QR-Code; er sollte sich später nicht mehr ändern.
 - Ports 80 und 443 aus dem Internet erreichbar (Let's Encrypt holt die Zertifikate automatisch; bei einem vorhandenen
@@ -42,26 +42,49 @@ installiert ist, zeigt das Ergebnis und fragt nur nach, wo nötig. Dann:
 1. installiert er Docker (falls nötig),
 2. legt die Datenordner unter `/srv/consign` und `.env` mit Ihren Domains an,
 3. erzeugt alle Schlüssel in `secrets/api.env` und `secrets/portal.env` (vorhandene Werte bleiben unangetastet),
-4. fragt den ersten Administrator ab (Benutzername, E-Mail, Firma, Passwort – verdeckt),
-5. richtet bei einem vorhandenen Webserver die Weiterleitung ein (Abschnitt 2.1),
-6. startet ConSign, prüft `/health` und entfernt die Zugangsdaten des ersten Admins wieder aus `secrets/api.env`.
+4. richtet bei einem vorhandenen Webserver die Weiterleitung ein (Abschnitt 2.2),
+5. startet ConSign, prüft `/health` und zeigt die Einrichtungsadresse und den **Setup-Code** an:
 
-Am Ende zeigt er die Adresse des Portals; melden Sie sich dort mit dem Admin an und machen Sie mit Abschnitt 3 weiter.
+```
+ConSign läuft.
+    Jetzt einrichten:  https://consign.ihre-firma.de/setup
+    Setup-Code:        ABCD-EFGH-JKMN
+```
 
 - **Firewall:** Ist `ufw` aktiv, ergänzt der Installer nur 80/443. Ist sie aus, fragt er, ob er sie einschalten soll
   (Standard: nein); dann gibt er alle Ports frei, auf denen gerade Dienste lauschen (z. B. auch einen Mailserver).
 - An einer **bestehenden** ConSign-Installation ändert er nichts (Updates: Abschnitt 6).
 - **Ohne Rückfragen** (z. B. per Ansible):
-  `API_DOMAIN=… PORTAL_DOMAIN=… ACME_EMAIL=… CONSIGN_ADMIN_EMAIL=… CONSIGN_ADMIN_COMPANY=… CONSIGN_ADMIN_PASSWORD=… ./scripts/server-setup.sh --yes`
-  (`CONSIGN_START=n` richtet nur ein, ohne zu starten).
+  `API_DOMAIN=… PORTAL_DOMAIN=… ACME_EMAIL=… ./scripts/server-setup.sh --yes` (`CONSIGN_START=n` richtet nur ein,
+  ohne zu starten). Soll auch der erste Administrator ohne Portal entstehen, zusätzlich `CONSIGN_ADMIN_USER=…
+  CONSIGN_ADMIN_EMAIL=… CONSIGN_ADMIN_COMPANY=… CONSIGN_ADMIN_PASSWORD=…`; der Installer entfernt die Werte nach dem
+  Start wieder aus `secrets/api.env`.
 
 **Sichern Sie danach `.env` und `secrets/` verschlüsselt außerhalb des Servers.** Geht `JwtSettings__SecretKey`
-verloren, müssen alle Tablets neu eingerichtet werden. Das Portal-Token gilt 365 Tage: Ablaufdatum in den Kalender und
-rechtzeitig mit `./scripts/new-service-token.sh` erneuern (Ausgabe als `WebApiConfiguration__token` in
-`secrets/portal.env`, dann `docker compose up -d portal`). Optional in `secrets/portal.env`: `SystemMailerSettings__*`
-für Mails des Portals (Passwort vergessen).
+verloren, müssen alle Tablets neu eingerichtet werden.
 
-### 2.1 Server mit vorhandenem Webserver
+**Portal-Token:** Das Portal ruft die API mit einem eigenen Token auf (`WebApiConfiguration__token` in
+`secrets/portal.env`), das 365 Tage gilt. Läuft es ab, kann sich niemand mehr am Portal anmelden; Tablets und Ihre
+Software arbeiten weiter. `update.sh` erneuert es bei jedem Update automatisch, wenn es in weniger als 60 Tagen abläuft,
+und das Portal warnt Administratoren 30 Tage vorher. Ohne Update von Hand erneuern:
+`./scripts/new-service-token.sh`, Ausgabe als `WebApiConfiguration__token` in `secrets/portal.env` eintragen, dann
+`docker compose up -d portal`.
+
+### 2.1 Im Portal einrichten
+
+Öffnen Sie `https://<PORTAL_DOMAIN>/setup` (die Anmeldeseite leitet dorthin weiter, solange niemand eingerichtet ist),
+geben Sie den Setup-Code ein und legen Sie **Ihre Firma** und den **ersten Administrator** an (Benutzername, E-Mail,
+Passwort mit mindestens 12 Zeichen). Danach melden Sie sich an; die Startseite zeigt die Liste **Einrichtung
+abschließen** mit den nächsten Schritten (Lizenz, Mailserver, erste Kundenfirma, erstes Tablet – Abschnitte 3 und 4).
+Sie verschwindet, sobald alles erledigt ist.
+
+- Der Setup-Code gilt nur, bis der erste Administrator angelegt ist; danach gibt es `/setup` nicht mehr. Erneut
+  anzeigen: `cat /srv/consign/data/consign.setup-code`.
+- Nach 10 falschen Codes ist die Einrichtung 15 Minuten gesperrt.
+- Richten Sie das Portal gleich nach der Installation ein: Bis dahin kann jeder mit dem Code die Installation
+  übernehmen – geben Sie ihn nicht weiter.
+
+### 2.2 Server mit vorhandenem Webserver
 
 Sind die Ports 80/443 schon belegt, startet ConSign **keinen** eigenen Caddy; API und Portal lauschen nur lokal
 (`127.0.0.1`, ab Port 8086, in `docker-compose.override.yml`), und Ihr Webserver leitet die beiden Domains weiter.
@@ -75,14 +98,13 @@ Sind die Ports 80/443 schon belegt, startet ConSign **keinen** eigenen Caddy; AP
 Gibt es schon einen Block für eine der Domains, ändert er nichts und weist darauf hin. `update.sh` berücksichtigt die
 Override-Datei automatisch.
 
-### 2.2 Von Hand (ohne Installer)
+### 2.3 Von Hand (ohne Installer)
 
 `.env` aus `.env.example` und `secrets/*.env` aus den Vorlagen anlegen (`chmod 600`), Schlüssel eintragen
 (`openssl rand -base64 48` für `JwtSettings__SecretKey`, `openssl rand -base64 32` für `Orders__EncryptionKey`,
 `openssl rand -hex 16` / `-hex 8` für `EncryptionSettings__Key` / `__IV`, `./scripts/new-service-token.sh 365` für
-`WebApiConfiguration__token`), den ersten Admin als `Database__Bootstrap__AdminUsername`, `…AdminEmail`,
-`…CompanyName`, `…AdminPassword` in `secrets/api.env`, dann `./scripts/update.sh $VERSION` und die
-`Database__Bootstrap__`-Zeilen wieder entfernen (`docker compose up -d api`).
+`WebApiConfiguration__token`), dann `./scripts/update.sh $VERSION` und weiter wie in Abschnitt 2.1 (Setup-Code in
+`/srv/consign/data/consign.setup-code`).
 
 ## 3. Lizenz aktivieren
 
@@ -99,14 +121,33 @@ Eine Kopie der Installation (gleiche Datenbank auf einem zweiten Server) sperrt 
 Kopien setzen deshalb `LICENSE_CHECKIN_URL=off` in `.env`. Nach einer Rücksicherung oder einem Umzug: siehe
 [BETRIEB.md](BETRIEB.md), Abschnitt 3.
 
-## 4. Firmen, Texte und Tablets
+## 4. Mailversand, Firmen, Texte und Tablets
 
-1. **Firmen und Benutzer** anlegen. Jede Firma braucht **veröffentlichte Texte** (Datenschutz/Einwilligung), sonst
-   lehnt die API Aufträge ab.
-2. **Tablet-App installieren:** `ConSign-<version>.apk` aus dem Release auf das Tablet laden und installieren
+1. **Mailversand einrichten:** Portal → **System** → **System-Mailserver** → SMTP-Server, Absender und Zugang
+   eintragen. Das Portal verschickt darüber „Passwort vergessen“ und die Einrichtungs-Mails für Tablets. Ohne
+   Mailserver funktioniert alles andere; die Einrichtung geben Sie dann per Link, QR-Code oder Kurzcode weiter
+   (Schritt 4). Alternativ `SystemMailerSettings__*` in `secrets/portal.env`.
+2. **Firmen und Benutzer** anlegen. Die Firmendaten Ihrer Lizenz übernimmt **Firmen** → **Aus Lizenz übernehmen**.
+   Jede Firma braucht **veröffentlichte Texte** (Datenschutz/Einwilligung), sonst lehnt die API Aufträge ab; neue
+   Firmen bekommen die Texte der Betreiber-Firma als Entwurf (`TEXT_TEMPLATE_COMPANY_ID` in `.env`).
+3. **Tablet-App installieren:** `ConSign-<version>.apk` aus dem Release auf das Tablet laden und installieren
    („Installation aus unbekannten Quellen“ für den Browser erlauben). Spätere Versionen meldet die App selbst.
-3. **Tablet einrichten:** Portal → **Geräte** → **Tablet einrichten** → QR-Code mit der App scannen. Jedes eingerichtete
-   Tablet zählt gegen die Lizenz.
+4. **Tablet einrichten:** Portal → **Geräte** → Firma wählen → **Tablet einrichten** → Bezeichnung (optional) und
+   Gültigkeit (1–30 Tage) → **Einrichtungscode erstellen**. Die Gerätenummer für Aufträge steht sofort fest. Den
+   Einmal-Code geben Sie dem Kunden auf **einem** dieser Wege; ein Portal-Zugang ist dafür nicht nötig:
+   - **E-Mail** direkt aus dem Dialog (Link, Kurzcode, Server-Adresse, QR-Code als Bild im Anhang),
+   - **Link** – auf dem Tablet antippen, die App richtet sich ein,
+   - **QR-Code** – in der App unter **QR-Code scannen**,
+   - ohne Kamera: **Server-Adresse und Kurzcode** in der App eingeben.
+
+   Danach benennt der Kunde das Tablet in der App, fertig. Bis dahin steht das Gerät im Portal auf „Wartet auf
+   Einrichtung“; ein abgelaufener Code lässt sich dort neu ausstellen. Beim **Tablet-Tausch** stellt das QR-Symbol am
+   Gerät einen neuen Code aus: Das neue Tablet übernimmt die Gerätenummer, ein offener älterer Code wird ungültig.
+   Jedes eingerichtete Tablet zählt gegen die Lizenz.
+
+**Echtheit prüfen:** Jedes unterschriebene PDF trägt den Hinweis „Echtheit prüfen: https://<PORTAL_DOMAIN>/pruefen“.
+Dort kann jeder ohne Anmeldung ein PDF hochladen und erfährt nur, ob es echt ist (mit Zeitpunkt und Firma); angemeldet
+gibt es die ausführliche Prüfung unter **PDF prüfen**.
 
 ## 5. Ihre Software anbinden
 
@@ -126,7 +167,7 @@ curl -fsSL "https://github.com/consign-digital/consign/releases/download/$VERSIO
 
 Das Archiv überschreibt nur Programmdateien (Compose, Caddy, Skripte, Vorlagen); `.env` und `secrets/*.env` bleiben
 unverändert. `update.sh` sichert vorher die Datenbank, startet zuerst die API und rollt auf die bisherige Version
-zurück, wenn sie nicht hochkommt. Lesen Sie vor jedem Update die Release-Notes.
+zurück, wenn sie nicht hochkommt. Läuft das Portal-Token in weniger als 60 Tagen ab, erneuert es das Token gleich mit. Lesen Sie vor jedem Update die Release-Notes.
 
 **Tablets** aktualisieren sich danach selbst: Die App fragt Ihren Server nach seiner Version und bietet genau diese
 Version an („Update verfügbar – Jetzt aktualisieren“). Eine neuere App als Ihr Server bekommen die Tablets nie; solange
