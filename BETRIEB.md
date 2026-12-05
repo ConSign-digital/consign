@@ -170,7 +170,8 @@ Den Ordner `restore-<Zeit>/` erst löschen, wenn alles läuft.
 
 ### 3.3 Server verloren (Neuaufbau)
 
-1. Neuen Server nach [README.md](README.md) vorbereiten (`server-setup.sh`).
+1. Neuen Server nach [README.md](README.md) vorbereiten, aber **ohne Start**: `CONSIGN_START=n ./scripts/server-setup.sh`.
+   Die Einrichtung im Portal (`/setup`, Setup-Code) entfällt; Firma und Benutzer kommen mit der Sicherung zurück.
 2. Gesicherte Konfiguration zurückkopieren: `/opt/consign/.env`, `/opt/consign/secrets/`, `/srv/consign/keys/`.
    **Keine neuen Secrets erzeugen**, insbesondere nicht `JwtSettings__SecretKey` und `Orders__EncryptionKey`.
 3. Neueste Sicherung von außer Haus nach `/srv/consign/backups/` kopieren.
