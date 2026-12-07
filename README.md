@@ -29,7 +29,7 @@ Die Images sind öffentlich, eine Anmeldung bei ghcr.io ist nicht nötig. Betrie
 ## 2. Installieren
 
 ```bash
-VERSION=v4.2.1          # aktuelle Version; alle Versionen: https://github.com/consign-digital/consign/releases
+VERSION=v4.3.0          # aktuelle Version; alle Versionen: https://github.com/consign-digital/consign/releases
 mkdir -p /opt/consign && cd /opt/consign
 curl -fsSL "https://github.com/consign-digital/consign/releases/download/$VERSION/consign-setup-$VERSION.tar.gz" | tar -xz
 sudo ./scripts/server-setup.sh --check  # nur prüfen, ändert nichts
@@ -75,8 +75,13 @@ und das Portal warnt Administratoren 30 Tage vorher. Ohne Update von Hand erneue
 Öffnen Sie `https://<PORTAL_DOMAIN>/setup` (die Anmeldeseite leitet dorthin weiter, solange niemand eingerichtet ist),
 geben Sie den Setup-Code ein und legen Sie **Ihre Firma** und den **ersten Administrator** an (Benutzername, E-Mail,
 Passwort mit mindestens 12 Zeichen). Danach melden Sie sich an; die Startseite zeigt die Liste **Einrichtung
-abschließen** mit den nächsten Schritten (Lizenz, Mailserver, erste Kundenfirma, erstes Tablet – Abschnitte 3 und 4).
+abschließen** mit den nächsten Schritten (Lizenz, Mailserver, Konto für den Support, API-Key – Abschnitte 3 und 4).
 Sie verschwindet, sobald alles erledigt ist.
+
+**Zwei Rollen beim Betreiber:** Der erste Administrator ist **PortalAdmin** – die Technik: Lizenz, Mailserver, API-Keys,
+Diagnose und die Konten des Betreibers. Firmen, Tablets, Texte und Vorgänge sieht er nicht. Dafür legt er unter
+**Benutzer** ein Konto mit der Rolle **SuperAdmin** an (Ihr Support); wer beides macht, hat zwei Konten. Der SuperAdmin
+sieht beim Anmelden seine eigenen Schritte (erste Kundenfirma, erstes Tablet).
 
 - Der Setup-Code gilt nur, bis der erste Administrator angelegt ist; danach gibt es `/setup` nicht mehr. Erneut
   anzeigen: `cat /srv/consign/data/consign.setup-code`.
@@ -126,8 +131,9 @@ Kopien setzen deshalb `LICENSE_CHECKIN_URL=off` in `.env`. Nach einer Rücksiche
 1. **Mailversand einrichten:** Portal → **System** → **System-Mailserver** → SMTP-Server, Absender und Zugang
    eintragen. Das Portal verschickt darüber „Passwort vergessen“ und die Einrichtungs-Mails für Tablets. Ohne
    Mailserver funktioniert alles andere; die Einrichtung geben Sie dann per Link, QR-Code oder Kurzcode weiter
-   (Schritt 4). Alternativ `SystemMailerSettings__*` in `secrets/portal.env`.
-2. **Firmen und Benutzer** anlegen. Die Firmendaten Ihrer Lizenz übernimmt **Firmen** → **Aus Lizenz übernehmen**.
+   (Schritt 4).
+2. **Firmen und Benutzer** anlegen (als SuperAdmin; meist übergibt Ihre Software die Firmen per API). Die Firmendaten
+   Ihrer Lizenz übernimmt **Firmen** → **Aus Lizenz übernehmen**.
    Jede Firma braucht **veröffentlichte Texte** (Datenschutz/Einwilligung), sonst lehnt die API Aufträge ab; neue
    Firmen bekommen die Texte der Betreiber-Firma als Entwurf (`TEXT_TEMPLATE_COMPANY_ID` in `.env`).
 3. **Tablet-App installieren:** `ConSign-<version>.apk` aus dem Release auf das Tablet laden und installieren
@@ -160,7 +166,7 @@ und kann Aufträge abbrechen. Die Beschreibung der Schnittstelle (OpenAPI) liefe
 
 ```bash
 cd /opt/consign
-VERSION=v4.2.1          # gewünschte Version, siehe https://github.com/consign-digital/consign/releases
+VERSION=v4.3.0          # gewünschte Version, siehe https://github.com/consign-digital/consign/releases
 curl -fsSL "https://github.com/consign-digital/consign/releases/download/$VERSION/consign-setup-$VERSION.tar.gz" | tar -xz
 ./scripts/update.sh $VERSION
 ```

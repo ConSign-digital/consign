@@ -1,4 +1,4 @@
-# ConSign betreiben: Überwachung, Sicherung, Rücksicherung
+# ConSign betreiben: Überwachung, Sicherung, Rücksicherung, Schlüsselwechsel
 
 Für Betreiber, die ConSign selbst hosten (Docker, Installation nach [README.md](README.md)). Pfade und Befehle gelten
 für die Standard-Installation: Programm unter `/opt/consign`, Daten unter `/srv/consign`. Alle `docker compose`-Befehle
@@ -9,7 +9,7 @@ laufen in `/opt/consign`.
 | Datenbank (Firmen, Benutzer, Tablets, Texte, Nachweise, Lizenz) | `/srv/consign/data/consign.db` | Backup-Dienst, automatisch |
 | Sicherungen | `/srv/consign/backups/*.db.gz` | Sie: Kopie auf ein anderes System |
 | Konfiguration und Secrets | `/opt/consign/.env`, `/opt/consign/secrets/*.env` | Sie, verschlüsselt |
-| Schlüssel für Portal-Anmeldungen | `/srv/consign/keys/` | Sie |
+| Schlüssel für Portal-Anmeldungen (Data Protection) | `/srv/consign/keys/` | Sie |
 
 ---
 
@@ -100,7 +100,8 @@ docker compose run --rm backup once
 2. **Konfiguration sichern**, einmal und nach jeder Änderung, **verschlüsselt** (enthält Klartext-Secrets):
    `/opt/consign/.env`, `/opt/consign/secrets/`, `/srv/consign/keys/`.
    Besonders wichtig ist `JwtSettings__SecretKey` aus `secrets/api.env`: Mit einem anderen Wert sind nach einer
-   Wiederherstellung **alle Tablets abgemeldet** und müssen neu eingerichtet werden.
+   Wiederherstellung **alle Tablets abgemeldet** und müssen neu eingerichtet werden. Ein geplanter Wechsel geht ohne
+   Neueinrichtung (Abschnitt 4.5), ein verlorener Wert nicht.
 3. **Sicherung überwachen**: Die neueste Datei darf nicht älter als ein Intervall plus Puffer sein. Beispiel für Cron
    (stündlich, meldet per Mail, wenn `mail` eingerichtet ist):
 
@@ -180,3 +181,199 @@ Den Ordner `restore-<Zeit>/` erst löschen, wenn alles läuft.
 5. DNS von `API_DOMAIN` und `PORTAL_DOMAIN` auf die neue IP setzen; Caddy holt die Zertifikate, sobald DNS stimmt.
 6. Prüfen wie in 3.2, Lizenzgeber informieren. Tablets brauchen keine Änderung, solange Domain und JWT-Secret gleich
    geblieben sind.
+
+---
+
+## 4. Schlüssel und Passwörter wechseln
+
+Wechseln Sie einen Wert, sobald er jemandem bekannt geworden sein könnte: Er stand in einer Mail, einem Ticket, einem
+Chat oder einem Repository, ein Mitarbeiter mit Zugriff auf den Server ist ausgeschieden, oder eine unverschlüsselte
+Kopie von `secrets/` ist aufgetaucht. Bei einer normalen Rücksicherung (Abschnitt 3.3) übernehmen Sie die gesicherten
+Werte dagegen unverändert.
+
+Allgemein gilt:
+
+- Die Werte stehen in `/opt/consign/secrets/*.env`. Die Dateien gehören root: Befehle als root ausführen (`sudo -i`).
+- Wirksam werden Änderungen erst mit `docker compose up -d <dienst>`; `restart` liest die Datei nicht neu ein.
+- Danach die Konfiguration wieder **verschlüsselt** sichern (Abschnitt 2), die alte Sicherung löschen.
+- Was in einem Git-Repository stand, ist mit dem Löschen der Zeile nicht weg: Es bleibt im Verlauf und in jeder Kopie.
+  Wechseln Sie den Wert trotzdem.
+
+### 4.1 Übersicht
+
+| Wert | Wo | Folgen eines Wechsels | Unterbrechung |
+|---|---|---|---|
+| `WebApiConfiguration__token` (Portal-Token) | `secrets/portal.env` | Kürzel im Portal-Log (`u-…`) ändern sich | Sekunden (Portal-Neustart) |
+| `EncryptionSettings__Key` / `__IV` | `secrets/portal.env` | Passwort des System-Mailservers neu eintragen | Mailversand bis dahin |
+| `Orders__EncryptionKey` | `secrets/api.env` | offene Aufträge verloren, **Webhook-Geheimnisse neu erzeugen** | bis die Software das neue Geheimnis hat |
+| `JwtSettings__SecretKey` | `secrets/api.env` | Portal-Token neu; Tablets holen sich selbst ein neues Token (Übergang mit `JwtSettings__PreviousSecretKey`); ohne eigenen `Orders__EncryptionKey` wie dort | keine für Tablets, die in der Übergangszeit online sind |
+| Data-Protection-Schlüssel („Schlüssel für Portal-Anmeldungen“) | `/srv/consign/keys/portal/` | alle Portal-Benutzer abgemeldet | Neuanmeldung |
+| API-Keys (`csk_…`) | Portal → API-Keys | Ihre Software braucht den neuen Key | bis der Key dort eingetragen ist |
+| `EmailSettings__Password` (Mailversand der API, falls genutzt) | `secrets/api.env` | keine | Sekunden (API-Neustart) |
+| `Database__Bootstrap__AdminPassword` | `secrets/api.env` | gehört nach der Erstinstallation nicht mehr hinein | keine |
+| Portal-Passwörter | „Passwort vergessen“ (Benutzer selbst) | keine | keine |
+| SMTP-Passwort des System-Mailservers | beim Mail-Anbieter, dann Portal | keine | Mailversand bis zum Eintrag |
+
+Für einen Verdacht auf einen kompromittierten Server reicht das nicht: dann neu aufbauen (Abschnitt 3.3) und **alle**
+Werte wechseln, wie in 4.2 bis 4.6 beschrieben.
+
+### 4.2 Portal-Token
+
+```bash
+cd /opt/consign
+TOKEN=$(./scripts/new-service-token.sh 365) && [ -n "$TOKEN" ] &&
+  sed -i "s|^WebApiConfiguration__token=.*|WebApiConfiguration__token=$TOKEN|" secrets/portal.env
+docker compose up -d portal
+```
+
+Das alte Token bleibt bis zu seinem Ablaufdatum gültig, die API führt keine Sperrliste. Wer es kennt, kann so lange
+wie das Portal auf die API zugreifen. Ist es in falsche Hände geraten, wechseln Sie deshalb zusätzlich das JWT-Secret
+(4.5). Ablaufdatum des neuen Tokens notieren. Die Kürzel der Benutzer im Portal-Log werden aus dem Token gebildet;
+Einträge vor und nach dem Wechsel lassen sich darüber nicht mehr zuordnen.
+
+### 4.3 Schlüssel für gespeicherte Mail-Passwörter (`EncryptionSettings__Key` / `__IV`)
+
+Damit verschlüsselt das Portal nur das SMTP-Passwort des System-Mailservers. Ein Umschlüsseln ist nicht nötig, Sie
+tragen das Passwort einfach neu ein:
+
+```bash
+cd /opt/consign
+sed -i "s|^EncryptionSettings__Key=.*|EncryptionSettings__Key=$(openssl rand -hex 16)|" secrets/portal.env
+sed -i "s|^EncryptionSettings__IV=.*|EncryptionSettings__IV=$(openssl rand -hex 8)|" secrets/portal.env
+docker compose up -d portal
+```
+
+Dann im Portal unter **System → System-Mailserver** das SMTP-Passwort neu eintragen und speichern, erst danach die
+Testmail senden. Mit leerem Passwortfeld scheitert der Test am gespeicherten Passwort, das sich nicht mehr lesen lässt.
+Bis zum Eintrag verschickt das Portal keine Mails, weder zur Passwort-Rücksetzung noch Einrichtungslinks für Tablets.
+Es schreibt dann einen Fehler ins Log. Ist das SMTP-Passwort selbst bekannt geworden, ändern Sie es vorher beim
+Mail-Anbieter.
+
+### 4.4 Schlüssel für Auftragsdaten und Webhooks (`Orders__EncryptionKey`)
+
+Schützt Kundendaten und PDF **offener** Aufträge, höchstens `Orders__RetentionMinutes` lang (Standard 5 Minuten), und
+die gespeicherten **Webhook-Geheimnisse**. Unterschriebene PDFs, die Ihre Software schon abgeholt hat, und die
+Nachweis-Datensätze sind nicht betroffen.
+
+```bash
+cd /opt/consign
+grep -q '^Orders__EncryptionKey=' secrets/api.env || echo 'Orders__EncryptionKey=' >> secrets/api.env
+sed -i "s|^Orders__EncryptionKey=.*|Orders__EncryptionKey=$(openssl rand -base64 32 | tr -d '\n')|" secrets/api.env
+docker compose up -d api
+```
+
+Danach:
+
+1. Aufträge, die gerade offen waren, lassen sich nicht mehr lesen; Ihre Software muss sie neu anlegen. Deshalb zu einer
+   ruhigen Zeit wechseln.
+2. **Webhooks:** Für jeden API-Key mit Webhook im Portal unter **API-Keys** beim Webhook **„Neues Geheimnis“** wählen
+   und das Geheimnis in Ihrer Software eintragen. Bis dahin werden keine Webhooks zugestellt. Wird so ein API-Key
+   stattdessen **„erneuert“**, bekommt der neue Key gleich ein neues Webhook-Geheimnis; das Portal zeigt es einmalig
+   zusammen mit dem neuen Key an. Beides in Ihrer Software eintragen.
+
+Fehlte der Eintrag bisher, war der Schlüssel aus dem JWT-Secret abgeleitet. Tragen Sie dann einen eigenen Wert ein, am
+besten zusammen mit dem Wechsel des JWT-Secrets (4.5): Beides auf einmal kostet nur eine Unterbrechung.
+
+### 4.5 JWT-Secret (`JwtSettings__SecretKey`)
+
+Mit diesem Secret signiert die API die Tokens der Tablets und des Portals. Der Wechsel läuft in zwei Schritten: Das
+bisherige Secret bleibt als `JwtSettings__PreviousSecretKey` eine Zeit lang gültig, aber **nur für Tablets**. Die
+Tablets holen sich in dieser Zeit von selbst ein neues Token. Die Tablets müssen dafür nicht neu eingerichtet werden.
+
+Das gilt auch, wenn das bisherige Secret bekannt geworden ist. Mit ihm lässt sich kein Tablet-Token fälschen, denn die
+API nimmt nur das Token an, das sie für das Gerät gespeichert hat. Ein Portal-Token mit dem bisherigen Secret weist sie
+ab dem Wechsel zurück.
+
+**Schritt 1: neues Secret, bisheriges als Übergang**
+
+```bash
+cd /opt/consign
+if grep -q '^JwtSettings__PreviousSecretKey=' secrets/api.env; then
+  echo "Ein Wechsel läuft schon: erst Schritt 2 abschließen."
+else
+  OLD=$(grep '^JwtSettings__SecretKey=' secrets/api.env | tail -n1 | cut -d= -f2-) && [ -n "$OLD" ] &&
+    echo "JwtSettings__PreviousSecretKey=$OLD" >> secrets/api.env &&
+    sed -i "s|^JwtSettings__SecretKey=.*|JwtSettings__SecretKey=$(openssl rand -base64 48 | tr -d '\n')|" secrets/api.env
+fi
+# Fehlt Orders__EncryptionKey noch, jetzt eintragen (4.4), sonst wechselt er unbemerkt mit
+docker compose up -d api
+TOKEN=$(./scripts/new-service-token.sh 365) && [ -n "$TOKEN" ] &&
+  sed -i "s|^WebApiConfiguration__token=.*|WebApiConfiguration__token=$TOKEN|" secrets/portal.env
+docker compose up -d portal
+```
+
+Danach meldet `curl -fsS https://API_DOMAIN/health` `Healthy`, und die Anmeldung im Portal funktioniert.
+
+**Schritt 2: warten, dann das bisherige Secret entfernen**
+
+Jedes Tablet holt sich beim Start der App und danach alle 4 Stunden ein neues Token, sofern es eingeschaltet und
+online ist. Wie viele aktive Tablets noch warten, zeigt der Check `jwt_rotation`:
+
+```bash
+docker compose exec api curl -s localhost:8080/health/details | grep -o '"devices_on_previous_key":[0-9]*'
+```
+
+Steht dort `0`, haben alle aktiven Tablets ein neues Token. Spätestens nach etwa zwei Wochen entfernen Sie das bisherige
+Secret, auch wenn einzelne Tablets fehlen:
+
+```bash
+cd /opt/consign
+sed -i '/^JwtSettings__PreviousSecretKey=/d' secrets/api.env
+docker compose up -d api
+```
+
+Ein Tablet, das in der ganzen Zeit nicht online war, meldet danach „Die Sitzung des Geräts ist abgelaufen oder
+ungültig“ und muss neu eingerichtet werden:
+- Im Portal unter **Geräte** in der Zeile des Tablets das QR-Symbol **„Tablet tauschen“** wählen. Damit bleibt es
+  dasselbe Gerät und belegt keinen zweiten Lizenzplatz. Die Schaltfläche „Tablet einrichten“ unten würde ein neues
+  Gerät anlegen; das alte belegt dann seinen Platz weiter, bis Sie es deaktivieren.
+- Auf dem Tablet unter der Meldung **„Gerät neu einrichten“** tippen und bestätigen. Die App löscht Gerätedaten,
+  Zugangsschlüssel und Server-Adresse und wechselt zur Ersteinrichtung.
+- Dort den Code scannen oder den Link aus der Mail öffnen, wie bei der Ersteinrichtung.
+
+Außerdem:
+
+- Ohne eigenen `Orders__EncryptionKey` gilt zusätzlich alles aus 4.4: offene Aufträge sind verloren, und die
+  Webhook-Geheimnisse müssen neu erzeugt werden.
+- Die Kürzel im API-Log (`u-…`) werden ab dem Wechsel mit dem neuen Secret gebildet. Einträge vor und nach dem Wechsel
+  lassen sich darüber nicht mehr zuordnen.
+- API-Keys und Portal-Passwörter hängen nicht am JWT-Secret und bleiben gültig.
+
+**Laufzeit der Tablet-Tokens:** Ein Token gilt `JwtSettings__ExpiryInDays` Tage (Standard 365). Die App fragt bei jeder
+Synchronisation nach einem neuen Token und bekommt eines, sobald ihres älter als `JwtSettings__RenewAfterDays` Tage ist
+(Standard 7, höchstens die halbe Laufzeit). Neu eingerichtet werden muss ein Tablet erst, wenn es so lange nicht
+synchronisiert hat, dass sein Token abgelaufen ist, also bei den Standardwerten nach rund einem Jahr. Deaktivierte
+Tablets und Tablets gekündigter Firmen bekommen kein neues Token.
+
+### 4.6 Data-Protection-Schlüssel, API-Keys, Passwörter
+
+- **Data-Protection-Schlüssel** (`/srv/consign/keys/portal/`): schützen die Anmelde-Cookies des Portals. Zum Wechseln:
+
+  ```bash
+  cd /opt/consign
+  docker compose stop portal
+  find /srv/consign/keys/portal -mindepth 1 -delete
+  docker compose up -d portal
+  ```
+
+  Alle Portal-Benutzer müssen sich neu anmelden. Den Ordner selbst nicht löschen (er gehört dem Benutzer des
+  Containers), und nur `portal/`: Ein LizenzShop auf demselben Server hat seine Schlüssel in `keys/lizenzshop/` und
+  verlöre damit seine gespeicherten Zugangsdaten.
+- **API-Keys:** Im Portal unter **API-Keys** einen neuen Key mit denselben Rechten und für dieselbe Firma anlegen, in
+  Ihrer Software eintragen, dann den alten **sperren**. Ein gesperrter Key gilt ab der nächsten Anfrage nicht mehr.
+  „Erneuern“ erledigt beides in einem Schritt und behält den Webhook, sperrt den alten Key aber sofort, ohne Übergang.
+- **Mailversand der API** (`EmailSettings__Password`): erst beim Mail-Anbieter ändern, dann in `secrets/api.env`
+  eintragen und `docker compose up -d api`.
+- **Bootstrap-Passwort:** Steht `Database__Bootstrap__AdminPassword` noch in `secrets/api.env`, die `Database__Bootstrap__*`-Zeilen
+  entfernen, `docker compose up -d api` und das Passwort des ersten Admins per „Passwort vergessen“ ändern.
+- **Portal-Passwörter:** Der Benutzer setzt sein Passwort selbst zurück („Passwort vergessen“ auf der Anmeldeseite,
+  braucht den System-Mailserver). Admins können Passwörter fremder Benutzer nicht setzen und Benutzer nicht sperren;
+  eine Sperrfunktion gibt es nicht. Bei ausgeschiedenen Mitarbeitern:
+  1. Im Benutzer-Dialog eine E-Mail-Adresse eintragen, die Sie selbst lesen und die **kein anderes Konto** verwendet
+     (z. B. `admin+ausgeschieden-name@ihre-firma.example`). Sonst trifft die Rücksetzung womöglich ein anderes Konto.
+  2. Für diesen Benutzer „Passwort vergessen“ auslösen und ein zufälliges Passwort setzen.
+  3. Eine bestehende Anmeldung bleibt davon bis zu 8 Stunden gültig. Um sie sofort zu beenden, zusätzlich die
+     Data-Protection-Schlüssel wechseln (oben); das meldet alle Benutzer ab.
+
+Für den LizenzShop siehe [LIZENZSHOP.md](LIZENZSHOP.md), Abschnitt 8.7 (Signierschlüssel), Zahlungs- und Mail-Zugänge
+unter Admin › Einstellungen.
