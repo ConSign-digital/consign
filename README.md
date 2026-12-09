@@ -29,7 +29,7 @@ Die Images sind öffentlich, eine Anmeldung bei ghcr.io ist nicht nötig. Betrie
 ## 2. Installieren
 
 ```bash
-VERSION=v4.3.0          # aktuelle Version; alle Versionen: https://github.com/consign-digital/consign/releases
+VERSION=v5.0.0          # aktuelle Version; alle Versionen: https://github.com/consign-digital/consign/releases
 mkdir -p /opt/consign && cd /opt/consign
 curl -fsSL "https://github.com/consign-digital/consign/releases/download/$VERSION/consign-setup-$VERSION.tar.gz" | tar -xz
 sudo ./scripts/server-setup.sh --check  # nur prüfen, ändert nichts
@@ -166,7 +166,7 @@ und kann Aufträge abbrechen. Die Beschreibung der Schnittstelle (OpenAPI) liefe
 
 ```bash
 cd /opt/consign
-VERSION=v4.3.0          # gewünschte Version, siehe https://github.com/consign-digital/consign/releases
+VERSION=v5.0.0          # gewünschte Version, siehe https://github.com/consign-digital/consign/releases
 curl -fsSL "https://github.com/consign-digital/consign/releases/download/$VERSION/consign-setup-$VERSION.tar.gz" | tar -xz
 ./scripts/update.sh $VERSION
 ```

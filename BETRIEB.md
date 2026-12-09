@@ -53,8 +53,6 @@ docker compose exec api curl -s localhost:8080/health/details
 |---|---|---|
 | `sqlite_connection` | `SQLite-Verbindung fehlgeschlagen` (Unhealthy) | Platz frei? (`df -h /srv/consign`). Rechte: `ls -ln /srv/consign/data` muss UID 1654 zeigen. `docker compose logs --tail 200 api`. Wenn die Datei beschädigt ist: Rücksicherung (Abschnitt 3). |
 | `custom_check` | `JWT SecretKey nicht konfiguriert` (Degraded) | `JwtSettings__SecretKey` in `secrets/api.env` fehlt. **Den bisherigen Wert** eintragen (ein neuer Wert meldet alle Tablets ab), `docker compose up -d api`. |
-| `custom_check` | `BlinkBinaries Verzeichnis nicht gefunden` / `BlinkTemp …` (Degraded) | Das Image ist unvollständig: Image neu ziehen (`./scripts/update.sh <aktueller Tag>`). Ohne Blink entstehen keine PDFs, Unterschriften schlagen fehl. |
-| `pdf_memory` | `PDF-Warteschlange ausgelastet` (Degraded) | Kurzzeitig normal bei vielen gleichzeitigen Unterschriften. Hält es an: `docker compose logs api`, notfalls `docker compose restart api` (offene Aufträge bleiben erhalten). |
 | `pdf_memory` | `Hoher Speicherverbrauch` ab 1 GB (Degraded), `Kritischer Speicherverbrauch` ab 2 GB (Unhealthy) | Verlauf beobachten. Steigt der Wert ohne Last weiter: `docker compose restart api` und uns die Logs schicken. |
 
 Logs: `docker compose logs -f api portal`. Sie enthalten keine Kundendaten; Benutzernamen nur als Kürzel `u-…`, IP-Adressen
@@ -70,6 +68,19 @@ Im Portal unter **Diagnose** (nur PortalAdmin) gibt es ein ZIP mit Versionen, Ei
 Health-Details, Anzahl der Tablets und App-Versionen sowie den Log-Dateien der letzten 7 Tage. Passwörter, Schlüssel,
 Benutzer, E-Mail-Adressen und Zugangsdaten in Connection-Strings stehen darin nur als „gesetzt“ bzw. `***`, Kundendaten
 gar nicht. Schicken Sie dieses ZIP bei einer Support-Anfrage mit; prüfen Sie es vorher kurz.
+
+### PDF-Siegel
+
+Ist unter **System → PDF-Siegel** ein Zertifikat hinterlegt, versiegelt die API jedes unterschriebene PDF (PAdES,
+optional mit Zeitstempel). Die Seite zeigt den Zustand, das Ablaufdatum (Warnung 30 Tage vorher) und die letzte Meldung.
+
+- Ein **abgelaufenes oder fehlerhaftes Zertifikat** blockiert keine Unterschrift: Die PDFs entstehen dann ohne Siegel,
+  die Seite zeigt „Nicht versiegelt: …“. Neues Zertifikat rechtzeitig hochladen.
+- **Zeitstempeldienst:** Die API braucht ausgehenden Zugriff auf seine Adresse (meist Port 80 oder 443). Ist er nicht
+  erreichbar, wird ohne Zeitstempel versiegelt („Versiegelt ohne Zeitstempel: …“). Wartezeit je Anfrage
+  `Seal__TimestampTimeoutSeconds` (Standard 10, 2–60).
+- Zertifikat und Passwort liegen verschlüsselt mit `Orders__EncryptionKey` in der Datenbank. Nach einem Wechsel dieses
+  Schlüssels (4.4) das Zertifikat neu hochladen.
 
 ---
 
@@ -205,7 +216,7 @@ Allgemein gilt:
 |---|---|---|---|
 | `WebApiConfiguration__token` (Portal-Token) | `secrets/portal.env` | Kürzel im Portal-Log (`u-…`) ändern sich | Sekunden (Portal-Neustart) |
 | `EncryptionSettings__Key` / `__IV` | `secrets/portal.env` | Passwort des System-Mailservers neu eintragen | Mailversand bis dahin |
-| `Orders__EncryptionKey` | `secrets/api.env` | offene Aufträge verloren, **Webhook-Geheimnisse neu erzeugen** | bis die Software das neue Geheimnis hat |
+| `Orders__EncryptionKey` | `secrets/api.env` | offene Aufträge verloren, **Webhook-Geheimnisse neu erzeugen**, **Siegel-Zertifikat neu hochladen** | bis die Software das neue Geheimnis hat; PDFs bis zum Upload ohne Siegel |
 | `JwtSettings__SecretKey` | `secrets/api.env` | Portal-Token neu; Tablets holen sich selbst ein neues Token (Übergang mit `JwtSettings__PreviousSecretKey`); ohne eigenen `Orders__EncryptionKey` wie dort | keine für Tablets, die in der Übergangszeit online sind |
 | Data-Protection-Schlüssel („Schlüssel für Portal-Anmeldungen“) | `/srv/consign/keys/portal/` | alle Portal-Benutzer abgemeldet | Neuanmeldung |
 | API-Keys (`csk_…`) | Portal → API-Keys | Ihre Software braucht den neuen Key | bis der Key dort eingetragen ist |
